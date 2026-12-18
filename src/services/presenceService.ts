@@ -205,13 +205,17 @@ export function setupUserPresence(uid: string): () => void {
       () => {}
     );
 
+    let isCleanedUp = false;
+
     const handleBeforeUnload = () => {
+      if (isCleanedUp) return;
+      isCleanedUp = true;
       const remainingTabs = unregisterTab(uid, thisTabId);
       if (currentConnectionRef) {
         remove(currentConnectionRef).catch(() => {});
       }
-      if (remainingTabs === 0) {
-        // Last tab closed -> set offline
+      if (remainingTabs === 0 && auth.currentUser?.uid === uid) {
+        // Last tab closed -> set offline while still authenticated
         syncFirestorePresence(uid, false);
       }
     };
@@ -220,6 +224,9 @@ export function setupUserPresence(uid: string): () => void {
     window.addEventListener('pagehide', handleBeforeUnload);
 
     const cleanup = () => {
+      if (isCleanedUp) return;
+      isCleanedUp = true;
+
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
 
@@ -233,20 +240,27 @@ export function setupUserPresence(uid: string): () => void {
         remove(currentConnectionRef).catch(() => {});
       }
 
-      if (remainingTabs === 0) {
+      if (remainingTabs === 0 && auth.currentUser?.uid === uid) {
         syncFirestorePresence(uid, false);
       }
 
       unsubscribeConnected();
+      if (activePresenceCleanup === cleanup) {
+        activePresenceCleanup = null;
+      }
     };
 
     activePresenceCleanup = cleanup;
     return cleanup;
   } catch (err) {
     // If RTDB is unavailable, local tab + Firestore tracking functions seamlessly
+    let isCleanedUp = false;
+
     const handleBeforeUnload = () => {
+      if (isCleanedUp) return;
+      isCleanedUp = true;
       const remainingTabs = unregisterTab(uid, thisTabId);
-      if (remainingTabs === 0) {
+      if (remainingTabs === 0 && auth.currentUser?.uid === uid) {
         syncFirestorePresence(uid, false);
       }
     };
@@ -255,6 +269,9 @@ export function setupUserPresence(uid: string): () => void {
     window.addEventListener('pagehide', handleBeforeUnload);
 
     const cleanup = () => {
+      if (isCleanedUp) return;
+      isCleanedUp = true;
+
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
 
@@ -264,8 +281,12 @@ export function setupUserPresence(uid: string): () => void {
       }
 
       const remainingTabs = unregisterTab(uid, thisTabId);
-      if (remainingTabs === 0) {
+      if (remainingTabs === 0 && auth.currentUser?.uid === uid) {
         syncFirestorePresence(uid, false);
+      }
+
+      if (activePresenceCleanup === cleanup) {
+        activePresenceCleanup = null;
       }
     };
 

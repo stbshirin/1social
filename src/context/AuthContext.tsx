@@ -149,8 +149,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let unsubscribeProfile: (() => void) | null = null;
+    let isMounted = true;
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (!isMounted) return;
+
       if (unsubscribeProfile) {
         unsubscribeProfile();
         unsubscribeProfile = null;
@@ -161,8 +164,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Probe token service
         try {
           await user.getIdToken();
+          if (!isMounted || auth.currentUser?.uid !== user.uid) return;
           setTokenServiceDisabled(false);
         } catch (tokenErr: any) {
+          if (!isMounted || auth.currentUser?.uid !== user.uid) return;
           const msg = tokenErr?.message || String(tokenErr);
           if (msg.includes('token-service-api-has-not-been-used') || msg.includes('securetoken.googleapis.com')) {
             setTokenServiceDisabled(true);
@@ -170,6 +175,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         await syncSocialUserProfile(user);
+        if (!isMounted || auth.currentUser?.uid !== user.uid) return;
 
         // Listen for real-time updates on the separate socialApp profile
         try {
@@ -177,6 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           unsubscribeProfile = onSnapshot(
             userRef,
             (snap) => {
+              if (!isMounted || auth.currentUser?.uid !== user.uid) return;
               if (snap.exists()) {
                 const data = snap.data() as UserProfile;
                 const isUserAdmin =
@@ -200,7 +207,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           requestFCMToken(user.uid).catch(() => {});
         }
 
-        setLoading(false);
+        if (isMounted && auth.currentUser?.uid === user.uid) {
+          setLoading(false);
+        }
       } else {
         setUserProfile(null);
         setIsAdmin(false);
@@ -209,6 +218,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => {
+      isMounted = false;
       unsubscribeAuth();
       if (unsubscribeProfile) {
         unsubscribeProfile();

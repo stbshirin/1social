@@ -11,6 +11,7 @@ import {
 import { ref as rtdbRef, update as rtdbUpdate } from 'firebase/database';
 import { db, rtdb } from '../firebase/config';
 import { UserProfile } from '../types';
+import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 
 // The primary collections used for the separate socialApp user profiles
 export const SOCIAL_APP_COLLECTION = 'socialApp';
@@ -191,8 +192,13 @@ export async function setUserVerifiedStatus(
       };
 
   // Primary authoritative update in Firestore socialApp_users/{uid}
+  const directPath = `${SOCIAL_APP_USERS_DIRECT}/${targetUid}`;
   const directRef = getSocialUserDocRef(targetUid);
-  await updateDoc(directRef, payload);
+  try {
+    await updateDoc(directRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, directPath);
+  }
 
   // Best-effort sync to hierarchical socialApp/app/users/{uid}
   try {

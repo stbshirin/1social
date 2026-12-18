@@ -251,7 +251,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Robust incoming calls listener (Firestore primary + RTDB accelerator + Visibility handling)
   useEffect(() => {
-    if (!currentUser?.uid) return;
+    if (!currentUser?.uid) {
+      cleanupMedia();
+      return;
+    }
     const myUid = currentUser.uid.trim();
     if (!myUid) return;
 

@@ -31,7 +31,29 @@ import {
   updateSocialUserProfile,
   setUserVerifiedStatus,
 } from '../../services/userService';
+import { formatFirestoreErrorMessage } from '../../utils/firestoreError';
 import { VerifiedBadge } from '../common/VerifiedBadge';
+
+function formatVerifiedDate(verifiedAt: unknown): string | null {
+  if (!verifiedAt) return null;
+  try {
+    const date =
+      typeof verifiedAt === 'object' &&
+      verifiedAt !== null &&
+      'toDate' in verifiedAt &&
+      typeof (verifiedAt as { toDate: () => Date }).toDate === 'function'
+        ? (verifiedAt as { toDate: () => Date }).toDate()
+        : new Date(verifiedAt as string | number);
+    if (isNaN(date.getTime())) return null;
+    return date.toLocaleDateString([], {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return null;
+  }
+}
 
 export const AdminDashboard: React.FC = () => {
   const { isAdmin, currentUser } = useAuth();
@@ -150,14 +172,32 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const handleToggleBadgeClick = (targetUser: UserProfile) => {
+    const activeUid = (auth.currentUser?.uid || currentUser?.uid || '').trim();
+    if (!isMainAdmin || activeUid !== MAIN_ADMIN_UID) {
+      setVerifyFeedback({
+        type: 'error',
+        message: 'Unauthorized: Only the Main Admin can toggle Verified Badges.',
+      });
+      return;
+    }
+
+    const nextVerified = !(targetUser.isVerified === true);
+    setVerifyFeedback(null);
+    setVerifyConfirmTarget({ user: targetUser, nextVerified });
+  };
+
   const handleConfirmVerifyAction = async () => {
-    if (!verifyConfirmTarget || !isMainAdmin || firebaseAuthUid !== MAIN_ADMIN_UID) return;
+    const activeUid = (auth.currentUser?.uid || currentUser?.uid || '').trim();
+    if (!verifyConfirmTarget || !isMainAdmin || activeUid !== MAIN_ADMIN_UID) return;
     const { user: targetUser, nextVerified } = verifyConfirmTarget;
     const targetUid = (targetUser.id || targetUser.uid || '').trim();
+    if (!targetUid) return;
+
     setVerifyLoading(true);
     setVerifyFeedback(null);
     try {
-      await setUserVerifiedStatus(targetUid, nextVerified, firebaseAuthUid);
+      await setUserVerifiedStatus(targetUid, nextVerified, activeUid);
       const nowIso = new Date().toISOString();
       setUsers((prev) =>
         prev.map((u) =>
@@ -166,7 +206,8 @@ export const AdminDashboard: React.FC = () => {
                 ...u,
                 isVerified: nextVerified,
                 verifiedAt: nextVerified ? nowIso : null,
-                verifiedBy: nextVerified ? firebaseAuthUid : null,
+                verifiedBy: nextVerified ? activeUid : null,
+                updatedAt: nowIso,
               }
             : u
         )
@@ -178,10 +219,10 @@ export const AdminDashboard: React.FC = () => {
           : `Blue Verified Badge removed from ${targetUser.displayName} (@${targetUser.username}).`,
       });
       setVerifyConfirmTarget(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setVerifyFeedback({
         type: 'error',
-        message: err?.message || 'Failed to update verified badge status.',
+        message: formatFirestoreErrorMessage(err, 'Failed to update verified badge status.'),
       });
     } finally {
       setVerifyLoading(false);
@@ -405,16 +446,12 @@ export const AdminDashboard: React.FC = () => {
                   })
                   .map((u) => {
                     const isVerifiedUser = u.isVerified === true;
-                    const verifiedDateLabel =
-                      isVerifiedUser && u.verifiedAt
-                        ? new Date(u.verifiedAt).toLocaleDateString([], {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })
-                        : null;
+                    const verifiedDateLabel = isVerifiedUser
+                      ? formatVerifiedDate(u.verifiedAt)
+                      : null;
+                    const rowKey = (u.id || u.uid).trim();
                     return (
-                      <tr key={u.uid} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                      <tr key={rowKey} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                         <td className="px-3.5 py-3">
                           <div className="flex items-center gap-2.5">
                             <img
@@ -487,31 +524,33 @@ export const AdminDashboard: React.FC = () => {
                         <td className="px-3.5 py-3 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                             {isMainAdmin ? (
-                              isVerifiedUser ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setVerifyConfirmTarget({ user: u, nextVerified: false })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-semibold whitespace-nowrap bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-950/50 transition-colors cursor-pointer"
-                                  title="Remove Blue Verified Badge"
-                                >
-                                  <XCircle size={13} />
-                                  <span>Remove Verified Badge</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setVerifyConfirmTarget({ user: u, nextVerified: true })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-semibold whitespace-nowrap bg-sky-600 hover:bg-sky-500 text-white shadow-xs transition-colors cursor-pointer"
-                                  title="Give Blue Verified Badge"
-                                >
-                                  <BadgeCheck size={13} />
-                                  <span>Give Verified Badge</span>
-                                </button>
-                              )
+                              <button
+                                type="button"
+                                disabled={verifyLoading}
+                                onClick={() => handleToggleBadgeClick(u)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 ${
+                                  isVerifiedUser
+                                    ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-950/50'
+                                    : 'bg-sky-600 hover:bg-sky-500 text-white shadow-xs'
+                                }`}
+                                title={
+                                  isVerifiedUser
+                                    ? 'Remove Blue Verified Badge'
+                                    : 'Give Blue Verified Badge'
+                                }
+                              >
+                                {isVerifiedUser ? (
+                                  <>
+                                    <XCircle size={13} />
+                                    <span>Remove Verified Badge</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <BadgeCheck size={13} />
+                                    <span>Give Verified Badge</span>
+                                  </>
+                                )}
+                              </button>
                             ) : (
                               <span
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl whitespace-nowrap bg-slate-100 dark:bg-slate-800 text-slate-400 text-[10px] font-semibold"
